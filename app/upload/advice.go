@@ -109,6 +109,9 @@ func (ii *immichIndex) addLocalAsset(ia *assets.Asset) bool {
 	ii.lock.Lock()
 	defer ii.lock.Unlock()
 
+	if ii.uploadsChecksum.Contains(ia.Checksum) {
+		return false
+	}
 	if _, ok := ii.immichAssets.Load(ia.ID); ok {
 		return false
 	}
@@ -340,9 +343,25 @@ func (ii *immichIndex) adviceForceUpload(sa *assets.Asset) *Advice {
 // otherwise be reported as a smaller/bigger version of the original when it is uploaded first
 // (issue #877, #1285).
 func (ii *immichIndex) ShouldUpload(la *assets.Asset, upCmd *UpCmd, siblings ...*assets.Asset) (*Advice, error) {
-	checksum, err := la.GetChecksum()
-	if err != nil {
-		return nil, err
+	checksum := la.Checksum
+	if checksum == "" && upCmd != nil {
+		if c, ok := upCmd.lookupChecksumFromCache(la); ok {
+			la.Checksum = c
+			checksum = c
+		}
+	}
+	if checksum == "" {
+		if upCmd != nil && la.Checksum == "" {
+			upCmd.countChecksumHashCall()
+		}
+		var err error
+		checksum, err = la.GetChecksum()
+		if err != nil {
+			return nil, err
+		}
+		if upCmd != nil {
+			upCmd.rememberChecksumForAsset(la, checksum)
+		}
 	}
 
 	if ii.isAlreadyProcessed(checksum) {
