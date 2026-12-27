@@ -53,7 +53,10 @@ func NewVirtualGlobFS(pattern string) (fs.FS, error) {
 			return err
 		}
 
-		// directories should always be added
+		// Register empty directories too. They never appear as a parent of another entry.
+		if d.IsDir() {
+			vfs.dirs[p] = nil
+		}
 		parentDir := path.Dir(p)
 		if parentDir != p {
 			vfs.dirs[parentDir] = append(vfs.dirs[parentDir], p)

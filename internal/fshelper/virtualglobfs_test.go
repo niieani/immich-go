@@ -1,7 +1,9 @@
 package fshelper
 
 import (
+	"errors"
 	"io/fs"
+	"os"
 	"path"
 	"reflect"
 	"testing"
@@ -174,5 +176,22 @@ func TestFixedPathAndMagic(t *testing.T) {
 				t.Errorf("FixedPathAndMagic() got1 = %v, want %v", got1, tt.want1)
 			}
 		})
+	}
+}
+
+func TestVirtualGlobEmptyCameraFolder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(path.Join(root, "DCIM"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	camera, err := NewVirtualGlobFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := fs.ReadDir(camera, "DCIM"); err != nil || len(entries) != 0 {
+		t.Fatalf("empty folder: %v, %v", entries, err)
+	}
+	if _, err := fs.ReadDir(camera, "missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing folder: %v", err)
 	}
 }
