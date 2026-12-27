@@ -41,7 +41,15 @@ func (uc *UpCmd) saveAlbum(ctx context.Context, album assets.Album, ids []string
 		album.ID = r.ID
 		return album, nil
 	}
-	_, err := uc.client.Immich.AddAssetToAlbum(ctx, album.ID, ids)
+	results, err := uc.client.Immich.AddAssetToAlbum(ctx, album.ID, ids)
+	if err == nil {
+		for _, result := range results {
+			if !result.Success && result.Error != "duplicate" {
+				err = fmt.Errorf("asset %s rejected: %s", result.ID, result.Error)
+				break
+			}
+		}
+	}
 	if err != nil {
 		uc.app.Log().Error("failed to add assets to album", "err", err, "album", album.Title, "assets", len(ids))
 		return album, err
@@ -124,18 +132,16 @@ func (uc *UpCmd) finishing(ctx context.Context) error {
 	}
 	defer func() { uc.finished = true }()
 	// do waiting operations
+	var albumErr error
 	if uc.albumsCache != nil {
-		uc.albumsCache.Close()
+		albumErr = uc.albumsCache.Close()
 	}
 	if uc.tagsCache != nil {
 		uc.tagsCache.Close()
 	}
 
 	// Resume the immich background jobs paused by this run, if any
-	err := uc.resumeJobs(ctx)
-	if err != nil {
-		return err
-	}
+	resumeErr := uc.resumeJobs(ctx)
 
 	// Generate FileProcessor report
 	if uc.app.FileProcessor() != nil {
@@ -160,7 +166,7 @@ func (uc *UpCmd) finishing(ctx context.Context) error {
 		uc.app.Log().Warn("failed to save checksum cache", "path", uc.ChecksumCachePath, "err", err)
 	}
 
-	return nil
+	return errors.Join(albumErr, resumeErr)
 }
 
 func (uc *UpCmd) upload(ctx context.Context, adapter adapters.Reader) error {
@@ -168,7 +174,7 @@ func (uc *UpCmd) upload(ctx context.Context, adapter adapters.Reader) error {
 	defer cancel(nil)
 	// Stop immich background jobs if requested
 	// will be resumed with a call to finishing()
-	if uc.client.PauseImmichBackgroundJobs {
+	if uc.client.PauseImmichBackgroundJobs && !uc.client.DryRun {
 		err := uc.pauseJobs(ctx)
 		if err != nil {
 			return fmt.Errorf("can't pause immich background jobs: pass an administrator key with the flag --admin-api-key or disable the jobs pausing with the flag --pause-immich-jobs=FALSE\n%w", err)
@@ -189,6 +195,11 @@ func (uc *UpCmd) upload(ctx context.Context, adapter adapters.Reader) error {
 		})
 	} else {
 		uc.tagsCache = nil
+		dir, err := os.MkdirTemp("", "immich-go-tag-sidecars-*")
+		if err != nil {
+			return fmt.Errorf("create temporary sidecar directory: %w", err)
+		}
+		uc.tagSidecarDir = dir
 	}
 
 	uc.adapter = adapter
@@ -721,7 +732,7 @@ func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.As
 // If the album already has the asset, it is not added.
 // Errors are logged.
 func (uc *UpCmd) manageAssetAlbums(ctx context.Context, f fshelper.FSAndName, ID string, albums []assets.Album) {
-	if len(albums) == 0 {
+	if ID == "" || len(albums) == 0 {
 		return
 	}
 
@@ -831,21 +842,16 @@ func (uc *UpCmd) prepareTagsSidecar(ctx context.Context, a *assets.Asset) error 
 		return fmt.Errorf("update sidecar tags: %w", err)
 	}
 
-	if uc.tagSidecarDir == "" {
-		dir, dirErr := os.MkdirTemp("", "immich-go-tag-sidecars-*")
-		if dirErr != nil {
-			return fmt.Errorf("create temporary sidecar directory: %w", dirErr)
-		}
-		uc.tagSidecarDir = dir
+	// Different folders can contain the same basename, even within one worker pool.
+	file, err := os.CreateTemp(uc.tagSidecarDir, "asset-*.xmp")
+	if err != nil {
+		return fmt.Errorf("create temporary sidecar: %w", err)
 	}
-
-	fileName := path.Base(a.OriginalFileName) + ".xmp"
-	fullPath := filepath.Join(uc.tagSidecarDir, fileName)
-	if writeErr := os.WriteFile(fullPath, updated, 0o600); writeErr != nil {
-		return fmt.Errorf("write temporary sidecar: %w", writeErr)
+	_, writeErr := file.Write(updated)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return fmt.Errorf("write temporary sidecar: %w", err)
 	}
-
-	uc.app.Log().Debug("tag via sidecar wrote temporary sidecar", "file", a.OriginalFileName, "path", fullPath)
+	fileName := filepath.Base(file.Name())
 
 	md := &assets.Metadata{}
 	if err = xmpsidecar.ReadXMP(bytes.NewReader(updated), md); err != nil {

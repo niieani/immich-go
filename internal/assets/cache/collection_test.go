@@ -146,3 +146,19 @@ func TestCollectionCacheConcurrentAccess(t *testing.T) {
 	}
 	cc.Close()
 }
+
+func TestCloseReportsFullAndPartialBatchFailures(t *testing.T) {
+	full, partial := errors.New("full batch"), errors.New("partial batch")
+	cc := NewCollectionCache(2, func(album string, ids []string) (string, error) {
+		if len(ids) == 2 {
+			return album, full
+		}
+		return album, partial
+	})
+	for _, id := range []string{"a", "b", "c"} {
+		cc.AddIDToCollection("album", "album", id)
+	}
+	if err := cc.Close(); !errors.Is(err, full) || !errors.Is(err, partial) {
+		t.Fatalf("missing batch errors: %v", err)
+	}
+}

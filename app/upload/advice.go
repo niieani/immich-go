@@ -364,10 +364,6 @@ func (ii *immichIndex) ShouldUpload(la *assets.Asset, upCmd *UpCmd, siblings ...
 		}
 	}
 
-	if ii.isAlreadyProcessed(checksum) {
-		return ii.adviceAlreadyProcessed(&assets.Asset{Checksum: checksum}), nil
-	}
-
 	if sa, ok := ii.byChecksum.Load(checksum); ok {
 		if r := ii.replacement(sa); r != sa {
 			// same content as an asset that has been replaced by another one: the replacement
@@ -378,6 +374,11 @@ func (ii *immichIndex) ShouldUpload(la *assets.Asset, upCmd *UpCmd, siblings ...
 			return ii.adviceAlreadyProcessed(sa), nil
 		}
 		return ii.adviceSameOnServer(sa), nil
+	}
+
+	// A cache-only hit has no server ID. Prefer the live index whenever possible.
+	if ii.isAlreadyProcessed(checksum) {
+		return ii.adviceAlreadyProcessed(&assets.Asset{Checksum: checksum}), nil
 	}
 
 	filename := path.Base(la.File.Name())

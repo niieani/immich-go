@@ -2,9 +2,12 @@ package upload
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -98,5 +101,38 @@ func TestHandleAssetAlreadyProcessedJoinsAlbumsWithTheServerID(t *testing.T) {
 	uc.albumsCache.Close() // flush what the cache holds to the save function
 	if got := savedAlbums[albumName]; !slices.Equal(got, []string{serverID}) {
 		t.Errorf("expected the album to receive %q, got %q", []string{serverID}, got)
+	}
+}
+
+func TestConcurrentSidecarsWithSameFilename(t *testing.T) {
+	uc, _ := newTestUpCmd(t)
+	defer uc.albumsCache.Close()
+	defer uc.tagsCache.Close()
+	uc.app.Log().Logger = slog.New(slog.DiscardHandler)
+	uc.TagViaSidecar = true
+	uc.tagSidecarDir = t.TempDir()
+	var wg sync.WaitGroup
+	photos := make([]*assets.Asset, 8)
+	for i := range photos {
+		a := &assets.Asset{OriginalFileName: "photo.jpg"}
+		a.AddTag(fmt.Sprintf("unique-%d", i))
+		photos[i] = a
+		wg.Go(func() {
+			if err := uc.prepareTagsSidecar(t.Context(), a); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for i, a := range photos {
+		f, err := a.FromSideCar.File.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || !strings.Contains(string(data), fmt.Sprintf("unique-%d", i)) {
+			t.Fatalf("wrong sidecar for photo %d: %v", i, err)
+		}
 	}
 }

@@ -124,8 +124,8 @@ func (uc *UpCmd) runNoUI(ctx context.Context, app *app.Application) error {
 	})
 
 	err := uiGrp.Wait()
-	if err != nil {
-		err = context.Cause(ctx)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
 	}
 	return err
 }
