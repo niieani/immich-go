@@ -2,11 +2,13 @@ package upload
 
 import (
 	"encoding/json"
+	"github.com/simulot/immich-go/internal/fshelper"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/simulot/immich-go/immich"
 	"github.com/simulot/immich-go/internal/assets"
@@ -183,5 +185,31 @@ func TestAddLocalAssetWithCachedChecksum(t *testing.T) {
 	la := &assets.Asset{ID: "local-1", Checksum: "abc", OriginalFileName: "a.jpg"}
 	if added := idx.addLocalAsset(la); added {
 		t.Fatalf("expected local asset not to be added when checksum preloaded")
+	}
+}
+
+type cameraFS struct {
+	fshelper.NameFS
+	offset time.Duration
+}
+
+func (f cameraFS) ExFATOffset() (time.Duration, bool) { return f.offset, true }
+
+func TestExFATCacheShift(t *testing.T) {
+	root := fshelper.NewFSWithName(t.TempDir())
+	photo := &assets.Asset{File: fshelper.FSName(cameraFS{root, -7 * time.Hour}, "photo.jpg"), FileDate: time.Unix(12345, 123), FileSize: 99}
+	uc := &UpCmd{}
+	uc.rememberChecksumForAsset(photo, "summer")
+	photo.FileDate = photo.FileDate.Add(time.Hour)
+	if _, ok := uc.lookupChecksumFromCache(photo); ok {
+		t.Fatal("real one-hour edit matched")
+	}
+	photo.File = fshelper.FSName(cameraFS{root, -8 * time.Hour}, "photo.jpg")
+	if got, ok := uc.lookupChecksumFromCache(photo); !ok || got != "summer" {
+		t.Fatal("missed unchanged winter file")
+	}
+	photo.File = fshelper.FSName(root, "photo.jpg")
+	if _, ok := uc.lookupChecksumFromCache(photo); ok {
+		t.Fatal("non-exFAT matched wall time")
 	}
 }

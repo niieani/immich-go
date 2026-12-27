@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/simulot/immich-go/internal/assets"
 	"github.com/simulot/immich-go/internal/gen/syncmap"
@@ -101,6 +102,22 @@ func checksumCacheKeyFromAsset(a *assets.Asset) (checksumCacheFileKey, bool) {
 	}, true
 }
 
+// Namespace wall-clock aliases separately from legacy Unix timestamps.
+// NUL cannot occur in a filesystem name. Only migrate exact legacy hits.
+func exfatCacheKey(a *assets.Asset, key checksumCacheFileKey) (checksumCacheFileKey, bool) {
+	source, ok := a.File.FS().(interface{ ExFATOffset() (time.Duration, bool) })
+	if !ok {
+		return key, false
+	}
+	offset, ok := source.ExFATOffset()
+	if !ok {
+		return key, false
+	}
+	key.Source = "exfat-wall\x00" + key.Source
+	key.MTimeNS += offset.Nanoseconds()
+	return key, true
+}
+
 func (uc *UpCmd) lookupChecksumFromCache(a *assets.Asset) (string, bool) {
 	if uc == nil {
 		return "", false
@@ -113,6 +130,13 @@ func (uc *UpCmd) lookupChecksumFromCache(a *assets.Asset) (string, bool) {
 	}
 
 	checksum, found := uc.checksumByFileKey.Load(key)
+	if wall, ok := exfatCacheKey(a, key); ok {
+		if found {
+			uc.checksumByFileKey.Store(wall, checksum)
+		} else {
+			checksum, found = uc.checksumByFileKey.Load(wall)
+		}
+	}
 	if found {
 		atomic.AddInt64(&uc.checksumCacheHits, 1)
 		return checksum, true
@@ -132,6 +156,9 @@ func (uc *UpCmd) rememberChecksumForAsset(a *assets.Asset, checksum string) {
 		return
 	}
 
+	if wall, ok := exfatCacheKey(a, key); ok {
+		key = wall
+	}
 	uc.checksumByFileKey.Store(key, checksum)
 }
 

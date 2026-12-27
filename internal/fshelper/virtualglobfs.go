@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 //  VirtualGlobFS create a FS that limits the WalkDir function to the
@@ -19,6 +20,8 @@ import (
 //
 
 type VirtualGlobFS struct {
+	offset time.Duration
+	exfat  bool
 	rootFS NameFS
 	files  map[string]fs.DirEntry
 	dirs   map[string][]string
@@ -45,6 +48,9 @@ func NewVirtualGlobFS(pattern string) (fs.FS, error) {
 		parts:  parts,
 	}
 
+	if dir, magic := FixedPathAndMagic(pattern); magic == "" {
+		vfs.offset, vfs.exfat = exfatOffset(dir)
+	}
 	err = fs.WalkDir(vfs.rootFS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if shouldSkipDir(err) {
@@ -243,3 +249,6 @@ func NewFSWithName(root string) NameFS {
 func (f FSWithName) Name() string {
 	return f.name
 }
+
+// ExFATOffset returns the offset used to reconstruct camera wall time.
+func (gw VirtualGlobFS) ExFATOffset() (time.Duration, bool) { return gw.offset, gw.exfat }
