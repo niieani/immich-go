@@ -110,6 +110,9 @@ func TestConcurrentSidecarsWithSameFilename(t *testing.T) {
 	defer uc.tagsCache.Close()
 	uc.app.Log().Logger = slog.New(slog.DiscardHandler)
 	uc.TagViaSidecar = true
+	uc.Tags = []string{"volume-keyword"}
+	uc.SessionTag = true
+	uc.session = "session-keyword"
 	uc.tagSidecarDir = t.TempDir()
 	var wg sync.WaitGroup
 	photos := make([]*assets.Asset, 8)
@@ -131,7 +134,7 @@ func TestConcurrentSidecarsWithSameFilename(t *testing.T) {
 		}
 		data, err := io.ReadAll(f)
 		f.Close()
-		if err != nil || !strings.Contains(string(data), fmt.Sprintf("unique-%d", i)) {
+		if err != nil || !strings.Contains(string(data), "volume-keyword") || !strings.Contains(string(data), "session-keyword") || !strings.Contains(string(data), fmt.Sprintf("unique-%d", i)) {
 			t.Fatalf("wrong sidecar for photo %d: %v", i, err)
 		}
 	}

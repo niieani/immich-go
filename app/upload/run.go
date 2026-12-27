@@ -770,6 +770,8 @@ func (uc *UpCmd) prepareTagsSidecar(ctx context.Context, a *assets.Asset) error 
 		return nil
 	}
 
+	// The XMP is sent with the media, before post-upload processing.
+	uc.addCommandLineTags(a)
 	loggedTags := make(map[string]struct{})
 	fp := uc.app.FileProcessor()
 	for _, t := range a.Tags {
@@ -860,7 +862,7 @@ func (uc *UpCmd) prepareTagsSidecar(ctx context.Context, a *assets.Asset) error 
 
 	fs := osfs.DirFS(uc.tagSidecarDir)
 	md.File = fshelper.FSName(fs, fileName)
-	a.FromSideCar = a.UseMetadata(md)
+	a.FromSideCar = md
 
 	return nil
 }
@@ -874,7 +876,9 @@ func (uc *UpCmd) processUploadedAsset(ctx context.Context, a *assets.Asset) {
 	// TODO: current version of Immich doesn't allow to add same tag to an asset already tagged.
 	//       there is no mean to go the list of tagged assets for a given tag.
 	uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
-	uc.addCommandLineTags(a)
+	if !uc.TagViaSidecar {
+		uc.addCommandLineTags(a)
+	}
 	uc.manageAssetTags(ctx, a)
 }
 
